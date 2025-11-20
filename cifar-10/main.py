@@ -1,48 +1,55 @@
 ############################################################
-# 1. Imports
+# CIFAR-10 Classification with PyTorch
+# - Trains CNN
+# - Plots accuracy & loss
+# - Saves best model
+# - Confusion matrix & simple metrics WITHOUT scikit-learn
 ############################################################
 
-import torch                     # Core PyTorch library
-import torch.nn as nn            # Neural network layers
-import torch.optim as optim      # Optimizers (Adam, SGD, etc.)
-from torch.utils.data import DataLoader  # For batching data
-import torchvision               # Datasets and pre-trained models
-import torchvision.transforms as transforms  # Data augmentation & normalization
-import numpy as np               # For some numerical operations
-import matplotlib.pyplot as plt  # For plotting images / results
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import DataLoader
+import torchvision
+import torchvision.transforms as transforms
+import matplotlib.pyplot as plt
+import numpy as np
+from PIL import Image
 
 ############################################################
-# 2. Device configuration (GPU if available)
+# 1. DEVICE CONFIG (CPU / GPU)
 ############################################################
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("Using device:", device)
 
 ############################################################
-# 3. Hyperparameters
+# 2. HYPERPARAMETERS
 ############################################################
 
-num_classes = 10        # CIFAR-10 has 10 classes
-num_epochs = 20         # Number of training epochs
-batch_size = 64         # Batch size
-learning_rate = 1e-3    # Learning rate for Adam optimizer
+num_epochs = 10
+batch_size = 64
+learning_rate = 0.001
+num_classes = 10  # CIFAR-10 has 10 classes
+
+# CIFAR-10 class names
+classes = ['airplane', 'automobile', 'bird', 'cat', 'deer',
+           'dog', 'frog', 'horse', 'ship', 'truck']
 
 ############################################################
-# 4. Data transforms (similar to ImageDataGenerator in Keras)
+# 3. DATA TRANSFORMS
 ############################################################
 
-# For training data: we add some augmentation (random cropping, flipping)
 train_transform = transforms.Compose([
-    transforms.RandomHorizontalFlip(),         # Randomly flip images horizontally
-    transforms.RandomCrop(32, padding=4),      # Randomly crop images with padding
-    transforms.ToTensor(),                     # Convert PIL image to PyTorch tensor
-    transforms.Normalize(                      # Normalize with mean & std of CIFAR-10
+    transforms.RandomHorizontalFlip(),
+    transforms.RandomCrop(32, padding=4),
+    transforms.ToTensor(),
+    transforms.Normalize(
         mean=[0.4914, 0.4822, 0.4465],
         std=[0.2023, 0.1994, 0.2010]
     ),
 ])
 
-# For test data: we do not augment, only convert & normalize
 test_transform = transforms.Compose([
     transforms.ToTensor(),
     transforms.Normalize(
@@ -52,260 +59,294 @@ test_transform = transforms.Compose([
 ])
 
 ############################################################
-# 5. Download and prepare CIFAR-10 dataset
+# 4. DATASETS & DATALOADERS
 ############################################################
 
-# root='./data' is where the data will be stored
 train_dataset = torchvision.datasets.CIFAR10(
     root="./data",
-    train=True,             # Load training set
+    train=True,
     transform=train_transform,
-    download=True           # Download automatically if not present
+    download=True
 )
 
 test_dataset = torchvision.datasets.CIFAR10(
     root="./data",
-    train=False,            # Load test set
+    train=False,
     transform=test_transform,
     download=True
 )
 
-############################################################
-# 6. Data loaders (similar to Keras fit with batches)
-############################################################
-
+# num_workers=0 => safe for Windows
 train_loader = DataLoader(
-    dataset=train_dataset,
+    train_dataset,
     batch_size=batch_size,
-    shuffle=True,       # Shuffle training data each epoch
-    num_workers=0       # Number of subprocesses for data loading (adjust as needed)
+    shuffle=True,
+    num_workers=0
 )
 
 test_loader = DataLoader(
-    dataset=test_dataset,
+    test_dataset,
     batch_size=batch_size,
-    shuffle=False,      # No need to shuffle test data
+    shuffle=False,
     num_workers=0
 )
 
 ############################################################
-# 7. Define the CNN model (similar to your Keras Sequential)
+# 5. MODEL DEFINITION
 ############################################################
 
 class Cifar10CNN(nn.Module):
     def __init__(self, num_classes=10):
         super(Cifar10CNN, self).__init__()
-        
-        # First conv block: 3 -> 32 filters
-        self.block1 = nn.Sequential(
-            nn.Conv2d(in_channels=3, out_channels=32, kernel_size=3, padding=1),
+
+        # Block 1: 3 -> 32
+        self.conv1 = nn.Sequential(
+            nn.Conv2d(3, 32, kernel_size=3, padding=1),
             nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
-            
-            nn.Conv2d(in_channels=32, out_channels=32, kernel_size=3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
-            
-            nn.MaxPool2d(kernel_size=2, stride=2),   # Downsample 32x32 -> 16x16
-            nn.Dropout(0.25),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2)       # 32x32 -> 16x16
         )
-        
-        # Second conv block: 32 -> 64 filters
-        self.block2 = nn.Sequential(
-            nn.Conv2d(in_channels=32, out_channels=64, kernel_size=3, padding=1),
+
+        # Block 2: 32 -> 64
+        self.conv2 = nn.Sequential(
+            nn.Conv2d(32, 64, kernel_size=3, padding=1),
             nn.BatchNorm2d(64),
-            nn.ReLU(inplace=True),
-            
-            nn.Conv2d(in_channels=64, out_channels=64, kernel_size=3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(inplace=True),
-            
-            nn.MaxPool2d(kernel_size=2, stride=2),   # 16x16 -> 8x8
-            nn.Dropout(0.25),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2)       # 16x16 -> 8x8
         )
-        
-        # Third conv block: 64 -> 128 filters
-        self.block3 = nn.Sequential(
-            nn.Conv2d(in_channels=64, out_channels=128, kernel_size=3, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(inplace=True),
-            
-            nn.Conv2d(in_channels=128, out_channels=128, kernel_size=3, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(inplace=True),
-            
-            nn.MaxPool2d(kernel_size=2, stride=2),   # 8x8 -> 4x4
-            nn.Dropout(0.25),
-        )
-        
-        # After block3, the feature map size is (128, 4, 4)
-        # Flatten size = 128 * 4 * 4 = 2048
+
+        # Fully connected
         self.fc = nn.Sequential(
-            nn.Flatten(),                     # Flatten to (batch_size, 2048)
-            nn.Linear(128 * 4 * 4, 128),      # Dense layer with 128 units (like Dense(128) in Keras)
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.25),
-            nn.Linear(128, num_classes)       # Final layer: logits for 10 classes
+            nn.Flatten(),            # 64 * 8 * 8 = 4096
+            nn.Linear(64 * 8 * 8, 128),
+            nn.ReLU(),
+            nn.Linear(128, num_classes)
         )
-    
+
     def forward(self, x):
-        # Forward pass through the three conv blocks
-        x = self.block1(x)
-        x = self.block2(x)
-        x = self.block3(x)
-        
-        # Forward pass through the fully connected classifier
+        x = self.conv1(x)
+        x = self.conv2(x)
         x = self.fc(x)
         return x
 
-# Create model instance and move it to GPU/CPU
-model = Cifar10CNN(num_classes=num_classes).to(device)
-print(model)
-
 ############################################################
-# 8. Loss function and optimizer (like model.compile in Keras)
-############################################################
-
-criterion = nn.CrossEntropyLoss()                # Combines softmax + cross-entropy
-optimizer = optim.Adam(model.parameters(), lr=learning_rate)  # Adam optimizer
-
-############################################################
-# 9. Training and evaluation functions
+# 6. TRAIN & EVAL FUNCTIONS
 ############################################################
 
 def train_one_epoch(model, loader, criterion, optimizer, device):
-    model.train()           # Set model to training mode (enables dropout, batchnorm updates)
+    model.train()
     running_loss = 0.0
     correct = 0
     total = 0
-    
-    for images, labels in loader:  # Loop over all batches
-        # Move data to device
+
+    for images, labels in loader:
         images = images.to(device)
         labels = labels.to(device)
-        
-        # Forward pass
-        outputs = model(images)            # Shape: (batch_size, num_classes)
-        loss = criterion(outputs, labels)  # Compute loss
-        
-        # Backward pass and optimization
-        optimizer.zero_grad()    # Reset gradients
-        loss.backward()          # Backpropagation
-        optimizer.step()         # Update parameters
-        
-        # Keep track of statistics
-        running_loss += loss.item() * images.size(0)  # Sum of batch losses
-        _, predicted = outputs.max(1)                 # Get predicted class indices
+
+        outputs = model(images)
+        loss = criterion(outputs, labels)
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        running_loss += loss.item()
+        _, predicted = outputs.max(1)
         total += labels.size(0)
         correct += (predicted == labels).sum().item()
-    
-    epoch_loss = running_loss / total
+
+    epoch_loss = running_loss / len(loader)
     epoch_acc = correct / total
     return epoch_loss, epoch_acc
 
+
 def evaluate(model, loader, criterion, device):
-    model.eval()             # Set model to evaluation mode (disables dropout, uses running stats for batchnorm)
+    model.eval()
     running_loss = 0.0
     correct = 0
     total = 0
-    
-    # We don't need gradients for evaluation
+
     with torch.no_grad():
         for images, labels in loader:
             images = images.to(device)
             labels = labels.to(device)
-            
+
             outputs = model(images)
             loss = criterion(outputs, labels)
-            
-            running_loss += loss.item() * images.size(0)
+
+            running_loss += loss.item()
             _, predicted = outputs.max(1)
             total += labels.size(0)
             correct += (predicted == labels).sum().item()
-    
-    epoch_loss = running_loss / total
+
+    epoch_loss = running_loss / len(loader)
     epoch_acc = correct / total
     return epoch_loss, epoch_acc
 
-############################################################
-# 10. Training loop (like model.fit in Keras)
-############################################################
 
-best_test_acc = 0.0  # To keep track of the best test accuracy
+def get_predictions_and_labels(model, loader, device):
+    """Run through loader and return all true labels and predicted labels."""
+    model.eval()
+    all_preds = []
+    all_labels = []
 
-for epoch in range(num_epochs):
-    # Train for one epoch on the training data
-    train_loss, train_acc = train_one_epoch(
-        model, train_loader, criterion, optimizer, device
-    )
-    
-    # Evaluate on the test data
-    test_loss, test_acc = evaluate(
-        model, test_loader, criterion, device
-    )
-    
-    # Print epoch statistics
-    print(
-        f"Epoch [{epoch+1}/{num_epochs}] "
-        f"Train Loss: {train_loss:.4f}, Train Acc: {train_acc:.4f} "
-        f"Test Loss: {test_loss:.4f}, Test Acc: {test_acc:.4f}"
-    )
-    
-    # Save the model if test accuracy improved
-    if test_acc > best_test_acc:
-        best_test_acc = test_acc
-        torch.save(model.state_dict(), "best_cifar10_cnn.pth")
-        print(f"  --> Saved new best model with test accuracy: {best_test_acc:.4f}")
+    with torch.no_grad():
+        for images, labels in loader:
+            images = images.to(device)
+            outputs = model(images)
+            _, preds = outputs.max(1)
+            all_preds.append(preds.cpu().numpy())
+            all_labels.append(labels.numpy())
+
+    all_preds = np.concatenate(all_preds)
+    all_labels = np.concatenate(all_labels)
+    return all_labels, all_preds
 
 ############################################################
-# 11. Load best model (optional) and test on a few images
+# 7. HELPER: SINGLE IMAGE PREDICTION
 ############################################################
 
-# Load the saved model weights (if you want to use later)
-model.load_state_dict(torch.load("best_cifar10_cnn.pth", map_location=device))
+def predict_single_image(model, image_path, device):
+    """Load an image file and predict its CIFAR-10 class."""
+    model.eval()
 
-# CIFAR-10 class names (same as in your TF notebook)
-classes = ['airplane', 'automobile', 'bird', 'cat', 'deer',
-           'dog', 'frog', 'horse', 'ship', 'truck']
+    img = Image.open(image_path).convert("RGB")
+    img = test_transform(img)          # same normalization as test set
+    img = img.unsqueeze(0).to(device)  # add batch dimension
 
-# Get a batch of test images
-dataiter = iter(test_loader)
-images, labels = next(dataiter)
+    with torch.no_grad():
+        outputs = model(img)
+        _, predicted = outputs.max(1)
+        class_idx = predicted.item()
+        class_name = classes[class_idx]
 
-# Move images to device
-images = images.to(device)
-labels = labels.to(device)
+    print(f"Predicted class index: {class_idx}, label: {class_name}")
+    return class_idx, class_name
 
-# Get predictions
-model.eval()
-with torch.no_grad():
-    outputs = model(images)
-    _, predicted = torch.max(outputs, 1)
+############################################################
+# 8. SIMPLE CONFUSION MATRIX & METRICS (NO sklearn)
+############################################################
 
-# Move images back to CPU for plotting
-images = images.cpu()
-labels = labels.cpu()
-predicted = predicted.cpu()
+def compute_confusion_matrix(y_true, y_pred, num_classes):
+    """Compute confusion matrix with NumPy only."""
+    cm = np.zeros((num_classes, num_classes), dtype=int)
+    for t, p in zip(y_true, y_pred):
+        cm[t, p] += 1
+    return cm
 
-# Denormalize for visualization
-def denormalize(img):
-    # img: Tensor (C, H, W)
-    mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(3, 1, 1)
-    std  = torch.tensor([0.2023, 0.1994, 0.2010]).view(3, 1, 1)
-    return img * std + mean
+def print_classification_metrics(cm, class_names):
+    """Compute per-class precision, recall, F1 and print them."""
+    num_classes = cm.shape[0]
+    print("\nPer-class metrics:")
+    print(f"{'Class':15s} {'Precision':>10s} {'Recall':>10s} {'F1-score':>10s} {'Support':>10s}")
 
-# Plot some sample predictions
-fig, axes = plt.subplots(3, 4, figsize=(10, 8))
-axes = axes.flatten()
+    for i in range(num_classes):
+        tp = cm[i, i]
+        fp = cm[:, i].sum() - tp
+        fn = cm[i, :].sum() - tp
+        support = cm[i, :].sum()
 
-for i in range(12):   # Show first 12 images
-    img = denormalize(images[i]).permute(1, 2, 0).numpy()  # C,H,W -> H,W,C
-    true_label = classes[labels[i].item()]
-    pred_label = classes[predicted[i].item()]
-    
-    axes[i].imshow(img)
-    axes[i].set_title(f"T: {true_label}\nP: {pred_label}")
-    axes[i].axis("off")
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        recall    = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1        = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
 
-plt.tight_layout()
-plt.show()
+        print(f"{class_names[i]:15s} {precision:10.3f} {recall:10.3f} {f1:10.3f} {support:10d}")
+
+############################################################
+# 9. MAIN TRAINING LOOP + PLOTS + CONFUSION MATRIX
+############################################################
+
+def main():
+    model = Cifar10CNN(num_classes=num_classes).to(device)
+    print(model)
+
+    criterion = nn.CrossEntropyLoss()
+    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+
+    train_acc_history = []
+    test_acc_history = []
+    train_loss_history = []
+    test_loss_history = []
+    best_test_acc = 0.0
+
+    for epoch in range(num_epochs):
+        train_loss, train_acc = train_one_epoch(
+            model, train_loader, criterion, optimizer, device
+        )
+        test_loss, test_acc = evaluate(
+            model, test_loader, criterion, device
+        )
+
+        train_loss_history.append(train_loss)
+        test_loss_history.append(test_loss)
+        train_acc_history.append(train_acc)
+        test_acc_history.append(test_acc)
+
+        # Save best model
+        if test_acc > best_test_acc:
+            best_test_acc = test_acc
+            torch.save(model.state_dict(), "best_cifar10_cnn.pth")
+            print(f"  --> Saved new best model: Test Acc = {best_test_acc:.4f}")
+
+        print(
+            f"Epoch [{epoch+1}/{num_epochs}]  "
+            f"Train Loss: {train_loss:.4f} | Train Acc: {train_acc:.4f}  "
+            f"Test Loss: {test_loss:.4f} | Test Acc: {test_acc:.4f}"
+        )
+
+    print("\nTraining Completed Successfully!")
+    print(f"Best Test Accuracy: {best_test_acc:.4f}")
+
+    ########################################################
+    # PLOTS: ACCURACY & LOSS
+    ########################################################
+    epochs_range = range(1, num_epochs + 1)
+
+    plt.figure(figsize=(12, 5))
+
+    # Accuracy
+    plt.subplot(1, 2, 1)
+    plt.plot(epochs_range, train_acc_history, label="Train Accuracy")
+    plt.plot(epochs_range, test_acc_history, label="Test Accuracy")
+    plt.title("Accuracy Over Epochs")
+    plt.xlabel("Epoch")
+    plt.ylabel("Accuracy")
+    plt.legend()
+
+    # Loss
+    plt.subplot(1, 2, 2)
+    plt.plot(epochs_range, train_loss_history, label="Train Loss")
+    plt.plot(epochs_range, test_loss_history, label="Test Loss")
+    plt.title("Loss Over Epochs")
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.legend()
+
+    plt.tight_layout()
+    plt.show()
+
+    ########################################################
+    # CONFUSION MATRIX & SIMPLE METRICS (NO sklearn)
+    ########################################################
+
+    print("\nLoading best model for evaluation...")
+    best_model = Cifar10CNN(num_classes=num_classes).to(device)
+    best_model.load_state_dict(torch.load("best_cifar10_cnn.pth", map_location=device))
+
+    true_labels, pred_labels = get_predictions_and_labels(best_model, test_loader, device)
+
+    cm = compute_confusion_matrix(true_labels, pred_labels, num_classes)
+    print("\nConfusion Matrix:\n", cm)
+
+    print_classification_metrics(cm, classes)
+
+    ########################################################
+    # OPTIONAL: PREDICT A SINGLE IMAGE FROM DISK
+    ########################################################
+    # Example usage (uncomment and set correct path):
+    # img_path = "path_to_some_cifar_like_image.png"
+    # predict_single_image(best_model, img_path, device)
+
+
+if __name__ == "__main__":
+    main()
